@@ -29,6 +29,7 @@
 
 #include "instance.h"
 #include "paint/commands.h"
+#include "paint/paint.h"
 #include "text/fonts.h"
 
 namespace
@@ -75,6 +76,7 @@ struct Pending
 struct State
 {
 	float x0 = 1, y0 = 1, x1 = 0, y1 = 0;  //!< the clip in the page's pixels, x0 > x1 for none
+	bool empty = false;                    //!< the clip covers no area: nothing is drawn
 	float alpha = 1;
 	float m[6] = { 1, 0, 0, 1, 0, 0 };     //!< the transform: page = m * local (a canvas's)
 	bool identity = true;
@@ -373,6 +375,48 @@ float snap(const qdom_gl *g, float v)
 	return g->stack.back().identity ? std::round(v * g->scale) / g->scale : v;
 }
 
+//! A box in the page's pixels, and whether it covers no area.
+struct Box
+{
+	float x0, y0, x1, y1;
+	bool empty;
+};
+
+//! A box of the transform's space (x y w h) as the box it covers in the page, cut to the clip.
+Box clipped(const State &s, const float *b)
+{
+	float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+	for (int k = 0; k < 4; k++)
+	{
+		const float lx = b[0] + (k & 1 ? b[2] : 0), ly = b[1] + (k & 2 ? b[3] : 0);
+		const float px = s.m[0] * lx + s.m[2] * ly + s.m[4], py = s.m[1] * lx + s.m[3] * ly + s.m[5];
+		x0 = std::min(x0, px);
+		y0 = std::min(y0, py);
+		x1 = std::max(x1, px);
+		y1 = std::max(y1, py);
+	}
+	if (s.x0 <= s.x1)
+	{
+		x0 = std::max(s.x0, x0);
+		y0 = std::max(s.y0, y0);
+		x1 = std::max(x0, std::min(s.x1, x1));
+		y1 = std::max(y0, std::min(s.y1, y1));
+	}
+	// nanovg's scissor of no width still lets through, faintly, what crosses its line
+	return { x0, y0, x1, y1, s.empty || x1 <= x0 || y1 <= y0 };
+}
+
+//! Whether an op draws, and so is left out under a clip that covers nothing.
+bool draws(int op)
+{
+	switch (op)
+	{
+	case qdom::op::RECT: case qdom::op::STROKE_RECT: case qdom::op::TEXT: case qdom::op::FILL: case qdom::op::STROKE:
+	case qdom::op::IMAGE: case qdom::op::SHADOW: case qdom::op::GRADIENT: return true;
+	default: return false;
+	}
+}
+
 //! nanovg's scissor set to the clip, in the page's pixels whatever the transform.
 void apply_clip(qdom_gl *g)
 {
@@ -468,6 +512,14 @@ void qdom_gl_draw(qdom_gl_t *g, const qdom_commands_t *commands, double width, d
 	while (i < count)
 	{
 		const int op = int(c[i++]);
+		if (g->stack.back().empty && draws(op))
+		{
+			const size_t n = size_t(qdom::op_length(op));
+			if (!need(n))
+				goto done;
+			i += n;
+			continue;
+		}
 		switch (op)
 		{
 		case qdom::op::SAVE:
@@ -485,31 +537,12 @@ void qdom_gl_draw(qdom_gl_t *g, const qdom_commands_t *commands, double width, d
 			if (!need(4))
 				goto done;
 			State &s = g->stack.back();
-			// the clip's corners through the transform: the box they cover in the page
-			float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
-			for (int k = 0; k < 4; k++)
-			{
-				const float lx = c[i] + (k & 1 ? c[i + 2] : 0), ly = c[i + 1] + (k & 2 ? c[i + 3] : 0);
-				const float px = s.m[0] * lx + s.m[2] * ly + s.m[4], py = s.m[1] * lx + s.m[3] * ly + s.m[5];
-				x0 = std::min(x0, px);
-				y0 = std::min(y0, py);
-				x1 = std::max(x1, px);
-				y1 = std::max(y1, py);
-			}
-			if (s.x0 > s.x1)
-			{
-				s.x0 = x0;
-				s.y0 = y0;
-				s.x1 = x1;
-				s.y1 = y1;
-			}
-			else
-			{
-				s.x0 = std::max(s.x0, x0);
-				s.y0 = std::max(s.y0, y0);
-				s.x1 = std::max(s.x0, std::min(s.x1, x1));
-				s.y1 = std::max(s.y0, std::min(s.y1, y1));
-			}
+			const Box k = clipped(s, c + i);
+			s.x0 = k.x0;
+			s.y0 = k.y0;
+			s.x1 = k.x1;
+			s.y1 = k.y1;
+			s.empty = k.empty;
 			apply_clip(g);
 			i += 4;
 			break;
@@ -647,6 +680,12 @@ void qdom_gl_draw(qdom_gl_t *g, const qdom_commands_t *commands, double width, d
 			if (!need(25))
 				goto done;
 			const float *b = c + i + 8;
+			// its band outside the clip: nanovg's scissor of the two would be a line
+			if (clipped(g->stack.back(), b).empty)
+			{
+				i += 25;
+				break;
+			}
 			const NVGcolor c0 = color_at(c + i + 17), c1 = color_at(c + i + 21);
 			const NVGpaint p = b[4] != 0 ? nvgRadialGradient(vg, b[5], b[6], b[7], std::max(b[8], b[7] + 0.5f), c0, c1)
 			                             : nvgLinearGradient(vg, b[5], b[6], b[7], b[8], c0, c1);
