@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <string_view>
@@ -86,6 +87,13 @@ struct qdom_window
 	bool dragging = false, drag_taken = false;
 	double drag_x = 0, drag_y = 0;
 	std::vector<qdom_child_t *> children;
+	// the frame's commands painted ahead of its exposure, to know what changed (painted: the document's count then)
+	qdom_commands_t commands {};
+	uint64_t painted = 0;
+	// QDOM_SHOW_DAMAGE: when the tint over what was drawn again is to be taken off, and the paint it was over
+	bool show_damage = false;
+	double tinted_at = -1;
+	uint64_t tinted = 0;
 
 	double css(double v) const { return v / (scale > 0 ? scale : 1); }
 };
@@ -203,8 +211,18 @@ void expose(qdom_window_t *w)
 		w->gl = qdom_gl_create(w->dom);
 	if (!w->gl)
 		return;
-	const qdom_commands_t c = qdom_paint(w->dom, true);
-	qdom_gl_draw(w->gl, &c, w->css(w->width), w->css(w->height), w->scale);
+	// the commands painted at the frame, unless the document changed or was painted since (a snapshot's)
+	if (!w->painted || w->painted != w->dom->paints || qdom_needs_paint(w->dom))
+	{
+		w->commands = qdom_paint(w->dom, true);
+		w->painted = w->dom->paints;
+	}
+	qdom_gl_draw_retained(w->gl, &w->commands, w->css(w->width), w->css(w->height), w->scale);
+	if (w->show_damage && w->tinted != w->painted)
+	{
+		w->tinted = w->painted;
+		w->tinted_at = w->dom->dom->now();
+	}
 }
 
 // the system's refusal of an offer; PUGL's Windows view has none (a drop there comes alone, taken or not)
@@ -312,8 +330,29 @@ void frame(qdom_window_t *w)
 	flush_move(w);
 	flush_key(w, nullptr);
 	give_viewport(w);
-	if (qdom_frame(w->dom, w->dom->dom->now()) || qdom_needs_paint(w->dom))
+	const double now = w->dom->dom->now();
+	if (qdom_frame(w->dom, now) || qdom_needs_paint(w->dom))
+	{
+		// what changed of the frame drawn last obscured, where the renderer keeps its frame; else all of it
+		qdom_gl_rect_t r[QDOM_GL_DAMAGE_MAX];
+		int n = -1;
+		if (w->gl && qdom_gl_retained(w->gl) && puglGetVisible(w->view))
+		{
+			w->commands = qdom_paint(w->dom, true);
+			w->painted = w->dom->paints;
+			n = qdom_gl_damage(w->gl, &w->commands, w->css(w->width), w->css(w->height), w->scale, r);
+		}
+		if (n < 0)
+			puglObscureView(w->view);
+		for (int k = 0; k < n; k++)
+			puglObscureRegion(w->view, r[k].x, r[k].y, unsigned(r[k].width), unsigned(r[k].height));
+	}
+	// the tint over what was drawn again taken off after a moment
+	if (w->tinted_at >= 0 && now - w->tinted_at > 150)
+	{
+		w->tinted_at = -1;
 		puglObscureView(w->view);
+	}
 	follow(w);
 }
 
@@ -517,6 +556,8 @@ qdom_window_t *qdom_window_create(const qdom_window_options_t *options, char *er
 	w->title = o.title ? o.title : "";
 	w->shown_title = w->own_title ? w->title : "quickdom";
 	puglSetViewString(w->view, PUGL_WINDOW_TITLE, w->shown_title.c_str());
+	const char *show = getenv("QDOM_SHOW_DAMAGE");
+	w->show_damage = show && *show && strcmp(show, "0");
 	w->scale = puglGetScaleFactor(w->view);
 	if (!(w->scale > 0))
 		w->scale = 1;
@@ -565,6 +606,7 @@ void qdom_window_attach(qdom_window_t *w, qdom_t *dom)
 	}
 	w->dom = dom;
 	w->moved = w->key_waiting = w->paste_asked = false;
+	w->painted = 0;
 	w->held.clear();
 	w->vp_width = w->vp_height = w->vp_scale = -1;
 	w->cursor.clear();

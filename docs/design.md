@@ -83,7 +83,8 @@ frames, layout, resize observers), hands over the window's input (`qdom_input_*`
   checkboxes, radios, labels, a dialog's Escape, tooltips, the caret's blink.
 - **The window.** `quickdom_pugl` shows a document in a PUGL view, a window of its own or a child of a host's (a
   plugin's): the system's pointer, keys, focus, clipboard and dragged files handed over, frames run at the host's
-  time and drawn when they change, the cursor and the title followed, snapshots without showing it. Linux (X11, GLX)
+  time and drawn when they change, where they change (the damage alone invalidated and drawn again; whole with
+  `QDOM_FULL_REPAINT=1`), the cursor and the title followed, snapshots without showing it. Linux (X11, GLX)
   and Windows (WGL, cross-built with mingw-w64).
 
 ## Known differences from Firefox
