@@ -23,6 +23,7 @@ build/qdom-run page.js --size 1600x1000 --boxes                 # a module that 
 build/qdom-run --css app.css app.js --expect golden.json         # an application with its stylesheet
 build/qdom-run --css app.css app.js --window                     # the page in a window, until it is closed
 build/qdom-run page.js --check-layout                            # each layout and restyle checked against ones made anew
+build/qdom-run page.js --retained --stats                         # each frame drawn offscreen as a window draws it
 ```
 
 The test suite is not part of this repository yet.

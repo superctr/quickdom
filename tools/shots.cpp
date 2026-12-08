@@ -76,4 +76,17 @@ bool draw_offscreen(qdom_t *, int, int, double, Image &, std::string &error)
 	error = "qdom-run was built without quickdom_gl and EGL";
 	return false;
 }
+
+struct Offscreen
+{
+};
+Retained::Retained() = default;
+Retained::~Retained() = default;
+bool Retained::open(qdom_t *, int, int, double, std::string &error)
+{
+	error = "qdom-run was built without quickdom_gl and EGL";
+	return false;
+}
+void Retained::frame(qdom_t *) {}
+void Retained::close() {}
 #endif

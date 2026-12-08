@@ -21,6 +21,9 @@
 //     --window           the page shown in a window once it has settled, on the real clock, until it is closed (the
 //                        clipboard the system's)
 //     --paint            each frame painted as a window's host paints it (when something changed)
+//     --retained         each frame drawn offscreen as a window draws it, what changed alone (quickdom_gl's retained
+//                        drawing); with QDOM_CHECK_REPAINT=1 in the environment (which implies it) each drawn whole as
+//                        well and compared, a difference an error; with --stats what the drawing took
 //     --stats            what the work took printed at the end (qdom_stats: frames, restyles, layouts, paints)
 //     --check-layout     each layout and restyle checked against ones made anew (QDOM_CHECK_LAYOUT=1): a
 //                        difference is an error
@@ -246,6 +249,8 @@ int main(int argc, char **argv)
 	double max_differ = 0.5;
 	int threshold = 48;
 	bool fixture = false, boxes = false, window = false, shot_window = false, paint = false, stats = false;
+	const char *check_repaint = getenv("QDOM_CHECK_REPAINT");
+	bool retained = check_repaint && *check_repaint && strcmp(check_repaint, "0");
 	for (int i = 1; i < argc; i++)
 	{
 		const std::string a = argv[i];
@@ -300,6 +305,8 @@ int main(int argc, char **argv)
 			paint = true;
 		else if (a == "--stats")
 			stats = true;
+		else if (a == "--retained")
+			retained = true;
 		else if (a == "--check-layout")
 #if defined(_WIN32)
 			_putenv("QDOM_CHECK_LAYOUT=1");
@@ -310,7 +317,7 @@ int main(int argc, char **argv)
 		{
 			printf("qdom-run [--size WxH] [--scale S] [--css FILE]... [--fixture] [--boxes] [--expect FILE "
 			       "[--tolerance PX]] [--time MS] [--root DIR] [--shot FILE] [--expect-shot FILE [--max-differ P] "
-			       "[--threshold T] [--diff FILE]] [--shot-window] [--window] [--paint] [--stats] [--check-layout] module.js\n");
+			       "[--threshold T] [--diff FILE]] [--shot-window] [--window] [--paint] [--retained] [--stats] [--check-layout] module.js\n");
 			return 0;
 		}
 		else if (!a.empty() && a[0] == '-')
@@ -392,12 +399,24 @@ int main(int argc, char **argv)
 	}
 	run_jobs(rt);
 
+	// (a window draws its own frames: its context and an EGL one would not both be current)
+	Retained drawn;
+	if (retained && !window && !shot_window)
+	{
+		std::string why;
+		if (!drawn.open(dom, int(width), int(height), scale, why))
+			fprintf(stderr, "qdom-run: frames not drawn: %s\n", why.c_str());
+	}
+
 	// the clock: timers as they fall due, a frame every 16 ms, until nothing is pending
 	double now = 0;
 	while (status == 0 && now <= limit)
 	{
 		qdom_advance(dom, now);
-		if (qdom_frame(dom, now) && paint)
+		const bool changed = qdom_frame(dom, now);
+		if (drawn.is_open() && (changed || qdom_needs_paint(dom)))
+			drawn.frame(dom);
+		else if (changed && paint)
 			qdom_paint(dom, true);
 		run_jobs(rt);
 		const bool settled = JS_PromiseState(ctx, promise) != JS_PROMISE_PENDING;
@@ -410,7 +429,8 @@ int main(int argc, char **argv)
 		now = next;
 	}
 	// a last frame, so that what the last callbacks changed is laid out
-	qdom_frame(dom, now);
+	if ((qdom_frame(dom, now) || qdom_needs_paint(dom)) && drawn.is_open())
+		drawn.frame(dom);
 	run_jobs(rt);
 	if (status == 0 && JS_PromiseState(ctx, promise) == JS_PROMISE_REJECTED)
 	{
@@ -436,6 +456,11 @@ int main(int argc, char **argv)
 			st.frames, st.frame_ms, each(st.frame_ms, st.frames), st.frame_max_ms, st.restyles, st.style_ms, st.styles,
 			st.style_max_ms, st.layouts, st.layout_ms, st.boxes, each(st.layout_ms, st.layouts), st.layout_max_ms,
 			st.paints, st.paint_ms, each(st.paint_ms, st.paints), st.paint_max_ms);
+		if (drawn.is_open())
+			fprintf(stderr, "qdom-run: %llu frames drawn %.1f ms (%.3f each), %llu of them whole; %.0f numbers of commands and "
+				"%.0f pixels drawn each\n", drawn.frames, drawn.ms, each(drawn.ms, drawn.frames), drawn.full,
+				drawn.frames ? double(drawn.commands) / double(drawn.frames) : 0.0,
+				drawn.frames ? double(drawn.pixels) / double(drawn.frames) : 0.0);
 	}
 
 	if (status == 0 && (boxes || !expect.empty()))
@@ -567,6 +592,7 @@ int main(int argc, char **argv)
 	}
 #endif
 
+	drawn.close();
 	JS_FreeValue(ctx, promise);
 	qdom_destroy(dom);
 	JS_FreeContext(ctx);
