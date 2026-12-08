@@ -1322,15 +1322,20 @@ void check_frame(qdom_gl *g, const qdom_commands_t *commands, const std::vector<
 	g->frames_checked++;
 	size_t differ = 0;
 	Rect where { w, h, 0, 0 };
+	const size_t row = size_t(w) * 4;
 	for (int y = 0; y < h; y++)
+	{
+		if (std::memcmp(&whole[size_t(y) * row], &kept[size_t(y) * row], row) == 0)
+			continue;
 		for (int x = 0; x < w; x++)
 		{
-			const size_t at = (size_t(y) * size_t(w) + size_t(x)) * 4;
+			const size_t at = size_t(y) * row + size_t(x) * 4;
 			if (std::memcmp(&whole[at], &kept[at], 3) == 0)
 				continue;
 			differ++;
 			where = joined(where, { x, h - 1 - y, x + 1, h - y });
 		}
+	}
 	if (!differ)
 		return;
 	g->frames_differ++;
