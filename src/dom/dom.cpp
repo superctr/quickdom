@@ -737,6 +737,9 @@ void Dom::invalidate_style(Element *el, StyleEngine::Reach reach)
 		t->style_subtree = true;
 	for (Element *a = t->parent_element(); a && !a->style_below; a = a->parent_element())
 		a->style_below = true;
+	// out of the document: restyled when it comes in, which marks it again
+	if (!t->connected())
+		return;
 	m_style_dirty = true;
 	m_paint = true;
 }
@@ -804,6 +807,7 @@ void Dom::relayout(Node *at, bool kids)
 
 void Dom::fonts_changed()
 {
+	m_fonts_generation++;
 	styles.forget_shared();
 	if (m_doc && m_doc->m_html)
 	{
