@@ -109,6 +109,7 @@ qdom_commands_t qdom_paint(qdom_t *dom, bool caret)
 	const auto t0 = std::chrono::steady_clock::now();
 	qdom::paint(*dom->dom, dom->commands, o);
 	dom->dom->painted();
+	dom->paints++;
 	qdom::Dom::Stats &st = dom->dom->stats;
 	const double t = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 	st.paints++;

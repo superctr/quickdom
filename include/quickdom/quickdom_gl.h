@@ -14,6 +14,17 @@
 //!
 //! The pictures of pixels (canvases' putImageData, <img>'s) come to it from the library without the host; the text
 //! is drawn from the library's fonts. Linux (the system's GL) and Windows (opengl32, its newer functions loaded).
+//!
+//! A host that redraws only what changed keeps the frame in the renderer's own framebuffer instead:
+//!
+//!     qdom_commands_t c = qdom_paint(dom, true);
+//!     qdom_gl_rect_t r[QDOM_GL_DAMAGE_MAX];
+//!     int n = qdom_gl_damage(gl, &c, width, height, scale, r);   // what to show again: n rectangles, or all (-1)
+//!     ...                                                        // the window's region invalidated, then at its exposure:
+//!     qdom_gl_draw_retained(gl, &c, width, height, scale);       // the context current; then swap
+//!
+//! Each frame then draws again only the commands that cross what changed since the frame before, and copies the
+//! whole frame into the current framebuffer, whose contents need not survive a swap.
 #ifndef QUICKDOM_GL_H
 #define QUICKDOM_GL_H
 
@@ -33,6 +44,30 @@ void qdom_gl_destroy(qdom_gl_t *gl);
 //! A frame's commands drawn into the current framebuffer: the viewport width by height CSS pixels, scale device
 //! pixels to one (the framebuffer width * scale by height * scale), cleared first.
 void qdom_gl_draw(qdom_gl_t *gl, const qdom_commands_t *commands, double width, double height, double scale);
+
+//! The most rectangles qdom_gl_damage gives.
+#define QDOM_GL_DAMAGE_MAX 8
+
+//! A rectangle of the framebuffer in device pixels, from its top left corner.
+typedef struct qdom_gl_rect
+{
+	int x, y, width, height;
+} qdom_gl_rect_t;
+
+//! What a frame's commands change of the frame qdom_gl_draw_retained drew last: the number of rectangles written to
+//! rects (zero when nothing), or -1 for the whole framebuffer (the first frame, a new size or scale, most of it
+//! changed, or no retained drawing: QDOM_FULL_REPAINT=1 in the environment, or a context without framebuffer blits).
+//! Needs no current context.
+int qdom_gl_damage(qdom_gl_t *gl, const qdom_commands_t *commands, double width, double height, double scale,
+	qdom_gl_rect_t rects[QDOM_GL_DAMAGE_MAX]);
+//! A frame's commands drawn as qdom_gl_draw draws them, into a framebuffer the renderer keeps between frames: only
+//! the commands that cross what changed since the last call are drawn again there, then the whole frame is copied
+//! into the current framebuffer. Draws everything with qdom_gl_draw where retained drawing is off.
+//! QDOM_SHOW_DAMAGE=1 tints the rectangles drawn again (over the copy, not in the frame kept);
+//! QDOM_CHECK_REPAINT=1 draws each frame whole as well and logs an error where the two differ.
+void qdom_gl_draw_retained(qdom_gl_t *gl, const qdom_commands_t *commands, double width, double height, double scale);
+//! Retained drawing in effect (false: every frame drawn whole).
+bool qdom_gl_retained(const qdom_gl_t *gl);
 
 #ifdef __cplusplus
 }

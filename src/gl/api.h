@@ -66,10 +66,16 @@ bool qdom_gl_load();
 	X(PFNGLUSEPROGRAMPROC, glUseProgram) \
 	X(PFNGLVERTEXATTRIBPOINTERPROC, glVertexAttribPointer)
 
+//! Fetched where the context has them, null where it has not: what works without them (the retained drawing's copies
+//! between framebuffers, GL 3.0 or ARB_framebuffer_object) is left off.
+#define QDOM_GL_OPTIONAL(X) \
+	X(PFNGLBLITFRAMEBUFFERPROC, glBlitFramebuffer)
+
 namespace qdom_glfn
 {
 #define QDOM_GL_DECLARE(type, name) extern type name;
 QDOM_GL_FUNCTIONS(QDOM_GL_DECLARE)
+QDOM_GL_OPTIONAL(QDOM_GL_DECLARE)
 #undef QDOM_GL_DECLARE
 } // namespace qdom_glfn
 

@@ -84,9 +84,17 @@ while (!qdom_window_closed(w))
 qdom_window_destroy(w);
 ```
 
+A host with its own window may draw only what changed: `qdom_gl_damage` gives the rectangles of the window that a
+frame's commands change (to invalidate them alone), and `qdom_gl_draw_retained` draws those into a framebuffer the
+renderer keeps and copies the whole of it into the window's, as quickdom's own window does. A window whose buffers do
+not survive a swap is drawn right all the same.
+
 Pictures for `<img>` come from the host as the file's bytes (`qdom_resource`).
 
 ## Debugging
 
 - `qdom-run --check-layout` checks each incremental layout and restyle against one made from scratch.
+- `QDOM_CHECK_REPAINT=1` draws each frame drawn in part (`qdom_gl_draw_retained`, the window's) whole as well and logs
+  an error where a pixel differs; `QDOM_FULL_REPAINT=1` draws every frame whole; `QDOM_SHOW_DAMAGE=1` tints what each
+  frame drew again for a moment.
 - `__qdom.retained()` lists what is alive in the JavaScript heap though out of the document, to find what keeps it.

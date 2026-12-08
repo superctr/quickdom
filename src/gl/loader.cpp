@@ -10,6 +10,7 @@ namespace qdom_glfn
 {
 #define QDOM_GL_DEFINE(type, name) type name = nullptr;
 QDOM_GL_FUNCTIONS(QDOM_GL_DEFINE)
+QDOM_GL_OPTIONAL(QDOM_GL_DEFINE)
 #undef QDOM_GL_DEFINE
 } // namespace qdom_glfn
 
@@ -47,6 +48,9 @@ bool qdom_gl_load()
 	}
 	QDOM_GL_FUNCTIONS(QDOM_GL_LOAD)
 #undef QDOM_GL_LOAD
+#define QDOM_GL_LOAD_OPTIONAL(type, name) qdom_glfn::name = reinterpret_cast<type>(entry(library, #name));
+	QDOM_GL_OPTIONAL(QDOM_GL_LOAD_OPTIONAL)
+#undef QDOM_GL_LOAD_OPTIONAL
 	loaded = all;
 	return all;
 }

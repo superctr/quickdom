@@ -69,7 +69,14 @@ frames, layout, resize observers), hands over the window's input (`qdom_input_*`
   layer, and what the input draws over the page (a list's popup, a tooltip, the caret). Hit testing walks the same
   order. `quickdom_gl` draws the commands with nanovg on OpenGL 2.1 in the host's context, text from glyph atlases at
   quarter-pixel offsets, edges snapped as Firefox snaps them (Linux; on Windows the functions past GL 1.1 are
-  fetched at run time).
+  fetched at run time). Retained, it keeps the frame in a framebuffer of its own and draws again only what changed:
+  each command that draws is known by a hash of what it draws (its numbers, its path, its text, its picture's pixels,
+  the clip, transform and alpha it is drawn under) with the pixels it may reach, and a frame's commands are matched in
+  order with the last frame's; what is left over on either side is the damage, and the commands that cross it are
+  drawn into a scratch framebuffer cleared there, copied into the frame kept, which is copied whole into the window's.
+  Pixels outside the damage meet the same commands in the same order, so the frame comes out as if drawn whole
+  (`QDOM_CHECK_REPAINT=1` checks it frame by frame). It needs framebuffer blits (GL 3.0 or ARB_framebuffer_object), and
+  draws whole the first frame, a new size or scale, and a frame that changes more than half of the window.
 - **Input**, as Firefox on Linux behaves: hover and the cursor, pointer and mouse events, clicks and their common
   ancestor, double clicks, the focus by press and by Tab, the wheel scrolling regions, scrollbars' thumbs, text
   fields and textareas edited (caret, selections, words, history, the host's clipboard), a list's popup, ranges,
