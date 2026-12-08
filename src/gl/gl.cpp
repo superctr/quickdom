@@ -105,6 +105,7 @@ struct Frame
 	std::vector<Drawn> ops;
 	double width = -1, height = -1, scale = -1;
 	uint64_t paint = 0;              //!< qdom_paint's count when they were painted
+	uint32_t fonts = 0;              //!< the fonts' generation they were read with (a face's number may name another)
 	const float *data = nullptr;     //!< the commands they were read from
 	size_t count = 0;
 	bool valid = false;
@@ -142,6 +143,8 @@ struct qdom_gl
 	int fb_width = 0, fb_height = 0;
 	bool kept = false;               //!< the kept framebuffer holds the last frame
 	std::unordered_map<uint64_t, Bounds> text_bounds;   //!< a text's pixels by its hash, from the frames before
+	uint32_t bounds_fonts = 0;       //!< the fonts' generation and the scale they were measured at
+	double bounds_scale = 0;
 	std::unordered_map<int, uint32_t> image_versions;   //!< each picture's pixels counted as they are handed over
 	std::vector<uint8_t> keep;       //!< per command that draws: drawn this time
 	uint64_t frames_checked = 0, frames_differ = 0;
@@ -904,6 +907,14 @@ void read_frame(qdom_gl *g, const qdom_commands_t *commands, double width, doubl
 	f.height = height;
 	f.scale = scale;
 	f.paint = g->dom->paints;
+	f.fonts = g->dom->dom->fonts_generation();
+	// a text's measures hold for the faces and the scale they were taken with
+	if (f.fonts != g->bounds_fonts || scale != g->bounds_scale)
+	{
+		g->text_bounds.clear();
+		g->bounds_fonts = f.fonts;
+		g->bounds_scale = scale;
+	}
 	f.data = commands->data;
 	f.count = commands->count;
 	f.valid = true;
@@ -1214,7 +1225,7 @@ int damage_of(qdom_gl *g, std::vector<Rect> &rects)
 {
 	const Frame &was = g->last, &now = g->next;
 	if (g->retained != 1 || !g->kept || !was.valid || was.width != now.width || was.height != now.height
-		|| was.scale != now.scale)
+		|| was.scale != now.scale || was.fonts != now.fonts)
 		return -1;
 	Damage d;
 	diff(was.ops, now.ops, d);
@@ -1381,10 +1392,11 @@ void qdom_gl_draw_retained(qdom_gl_t *g, const qdom_commands_t *commands, double
 	GLint target_draw = 0, target_read = 0;
 	glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target_draw);
 	glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &target_read);
-	if (g->retained == 1 && (fw <= 0 || fh <= 0 || !framebuffers(g, fw, fh)))
-		g->retained = 0;
-	if (g->retained != 1)
+	// (a frame of no size, or framebuffers the context would not make this time, drawn whole: tried again next time)
+	const bool kept = g->retained == 1 && fw > 0 && fh > 0 && framebuffers(g, fw, fh);
+	if (!kept)
 	{
+		g->kept = false;
 		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(target_draw));
 		glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(target_read));
 		qdom_gl_draw(g, commands, width, height, scale);

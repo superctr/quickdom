@@ -150,6 +150,8 @@ public:
 	void relayout_all();
 	//! A font added or a generic family named: every style computed again (the faces they chose), everything laid out.
 	void fonts_changed();
+	//! Counts the changes of the fonts: a face's number names another face after one.
+	uint32_t fonts_generation() const { return m_fonts_generation; }
 	void invalidate_paint() { m_paint = true; }
 	//! The stylesheets read again (a style element changed).
 	void invalidate_sheets() { m_sheets_dirty = true; m_paint = true; }
@@ -323,6 +325,7 @@ private:
 	bool m_layout_dirty = true;
 	bool m_sheets_dirty = true;
 	bool m_paint = true;
+	uint32_t m_fonts_generation = 0;
 	int m_images = 0;
 	std::unique_ptr<Layout> m_layout;
 	//! QDOM_CHECK_LAYOUT: each layout checked against one made anew (docs/design.md §3.9)

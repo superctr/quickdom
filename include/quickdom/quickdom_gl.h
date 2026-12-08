@@ -62,7 +62,8 @@ int qdom_gl_damage(qdom_gl_t *gl, const qdom_commands_t *commands, double width,
 	qdom_gl_rect_t rects[QDOM_GL_DAMAGE_MAX]);
 //! A frame's commands drawn as qdom_gl_draw draws them, into a framebuffer the renderer keeps between frames: only
 //! the commands that cross what changed since the last call are drawn again there, then the whole frame is copied
-//! into the current framebuffer. Draws everything with qdom_gl_draw where retained drawing is off.
+//! into the current framebuffer, which must be single-sample (a multisampled one cannot take the copy). Draws
+//! everything with qdom_gl_draw where retained drawing is off.
 //! QDOM_SHOW_DAMAGE=1 tints the rectangles drawn again (over the copy, not in the frame kept);
 //! QDOM_CHECK_REPAINT=1 draws each frame whole as well and logs an error where the two differ.
 void qdom_gl_draw_retained(qdom_gl_t *gl, const qdom_commands_t *commands, double width, double height, double scale);
