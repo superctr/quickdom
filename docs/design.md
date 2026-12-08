@@ -55,7 +55,8 @@ frames, layout, resize observers), hands over the window's input (`qdom_input_*`
   flex, grid (track lists with `repeat()`, `minmax()`, `fr`; items placed in order), tables (the automatic layout,
   no spans), absolute, fixed, relative and sticky boxes, regions that scroll with their scrollbars' room, replaced
   elements sized as Firefox sizes them. The box tree and its layouts are kept across passes: a change lays out what
-  it reaches and the ancestors that place it, and a colour changed needs no layout at all; a frame of a page of 1,500
+  it reaches and the ancestors that place it, a colour changed, an svg's items or a node out of the document none at
+  all, and an `<img>` given a picture it has already only its own box and its ancestors'; a frame of a page of 1,500
   boxes with one control changed takes about 0.1 ms. `QDOM_CHECK_LAYOUT=1` (`qdom-run --check-layout`) checks every
   layout and restyle against ones made anew.
 - **Text.** TrueType fonts read with stb_truetype, advances and kerning rounded as Firefox's layout keeps them, line

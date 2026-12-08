@@ -757,14 +757,19 @@ void Dom::invalidate_style(Element *el, bool siblings)
 
 void Dom::relayout(Node *at, bool kids)
 {
-	m_paint = true;
 	Element *e = at->as_element() ? at->as_element() : at->parent_element();
 	if (!e)
 	{
-		// the document's own children
-		relayout_all();
+		// the document's own children (a text alone, out of the document, has no box to lay out)
+		if (at->is_document() || (at->parent() && at->parent()->is_document()))
+			relayout_all();
 		return;
 	}
+	// out of the document (built before it is put in): marked for when it comes in, which lays its parent out, but
+	// no layout or drawing until then
+	const bool in = e->connected();
+	if (in)
+		m_paint = true;
 	if (e->ns() == Namespace::Svg)
 	{
 		// an svg's items are its drawing; the outer svg's attributes are its size
@@ -793,7 +798,8 @@ void Dom::relayout(Node *at, bool kids)
 		e->kids_dirty = true;
 	for (Element *a = e->parent_element(); a && !a->layout_below; a = a->parent_element())
 		a->layout_below = true;
-	m_layout_dirty = true;
+	if (in)
+		m_layout_dirty = true;
 }
 
 void Dom::fonts_changed()
@@ -1303,7 +1309,6 @@ void Dom::want_picture(Element *img)
 			return;
 	m_picture_waiting.push_back({ img, JS_DupValue(m_ctx, img->wrapper()) });
 	m_picture_work = true;
-	relayout_all();
 }
 
 void Dom::ask_pictures()
