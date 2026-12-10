@@ -52,6 +52,9 @@ struct qdom_window
 	PuglView *view = nullptr;
 	qdom_t *dom = nullptr;
 	qdom_gl_t *gl = nullptr;
+	// the host's drawing before a frame's, in the context
+	void (*draw)(void *user, qdom_gl_t *gl) = nullptr;
+	void *draw_user = nullptr;
 	bool own = true;              // a window of its own, not in a host's
 	bool realized = false, closed = false, asked = false;
 	// the host decides on closing: a close only asks
@@ -198,6 +201,20 @@ void activate(qdom_window_t *w)
 	puglGrabFocus(w->view);
 }
 
+// the host's own drawing, and the context as a frame's drawing expects it after
+void host_draw(qdom_window_t *w)
+{
+	if (!w->draw)
+		return;
+	GLint fbo = 0, viewport[4] = {};
+	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
+	glGetIntegerv(GL_VIEWPORT, viewport);
+	w->draw(w->draw_user, w->gl);
+	glBindFramebuffer(GL_FRAMEBUFFER, GLuint(fbo));
+	glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+	glDisable(GL_SCISSOR_TEST);
+}
+
 void expose(qdom_window_t *w)
 {
 	if (!w->dom)
@@ -211,6 +228,7 @@ void expose(qdom_window_t *w)
 		w->gl = qdom_gl_create(w->dom);
 	if (!w->gl)
 		return;
+	host_draw(w);
 	// the commands painted at the frame, unless the document changed or was painted since (a snapshot's)
 	if (!w->painted || w->painted != w->dom->paints || qdom_needs_paint(w->dom))
 	{
@@ -627,6 +645,12 @@ bool qdom_window_show(qdom_window_t *w)
 	return puglShow(w->view, PUGL_SHOW_RAISE) == PUGL_SUCCESS;
 }
 
+void qdom_window_set_draw(qdom_window_t *w, void (*draw)(void *user, qdom_gl_t *gl), void *user)
+{
+	w->draw = draw;
+	w->draw_user = user;
+}
+
 void qdom_window_update(qdom_window_t *w, double timeout)
 {
 	puglUpdate(w->world, timeout);
@@ -843,6 +867,8 @@ bool qdom_window_snapshot(qdom_window_t *w, unsigned char *rgba, int width, int 
 		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, rb[1]);
 		if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
 		{
+			host_draw(w);
+			glBindFramebuffer(GL_FRAMEBUFFER, fbo);
 			// a still picture: the caret left out
 			const qdom_commands_t c = qdom_paint(dom, false);
 			qdom_gl_draw(w->gl, &c, width, height, scale);

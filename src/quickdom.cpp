@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "dom/dom.h"
+#include "paint/canvas.h"
 #include "input/input.h"
 #include "instance.h"
 #include "paint/paint.h"
@@ -93,6 +94,45 @@ bool qdom_frame(qdom_t *dom, double now)
 void qdom_update(qdom_t *dom)
 {
 	dom->dom->update();
+}
+
+int qdom_host_canvas(qdom_t *dom, const char *id)
+{
+	const qdom::Name name = id ? dom->dom->names.find(id) : qdom::Name();
+	if (!name)
+		return 0;
+	auto walk = [&](const qdom::Node *p, auto &self) -> qdom::Element * {
+		for (const qdom::Link &l : p->links())
+			if (qdom::Element *e = l.node->as_element())
+			{
+				if (e->id() == name)
+					return e;
+				if (qdom::Element *f = self(e, self))
+					return f;
+			}
+		return nullptr;
+	};
+	qdom::Element *el = walk(dom->dom->document(), walk);
+	if (!el || !el->is(qdom::n::canvas))
+		return 0;
+	if (!el->canvas)
+		el->canvas = std::make_unique<qdom::Canvas>();
+	qdom::Canvas &cv = *el->canvas;
+	if (!cv.image_id)
+		cv.image_id = dom->dom->next_image_id();
+	if (!cv.host)
+	{
+		cv.host = true;
+		dom->dom->invalidate_paint();
+	}
+	return cv.image_id;
+}
+
+void qdom_host_canvas_changed(qdom_t *dom, int picture)
+{
+	if (dom->touch)
+		dom->touch(dom->sink_ctx, picture);
+	dom->dom->invalidate_paint();
 }
 
 qdom_commands_t qdom_paint(qdom_t *dom, bool caret)

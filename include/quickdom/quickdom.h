@@ -157,6 +157,15 @@ const char *qdom_title(qdom_t *dom);
 //! the next frame (load, or error).
 void qdom_resource(qdom_t *dom, const char *src, const void *data, size_t size);
 
+//! A canvas the host draws: the canvas element of this id (as getElementById finds it) shows a picture the host
+//! keeps, over the whole of its box, in place of what its 2D context draws; the page lays it out, clips it and
+//! draws over it as any canvas. Returns the picture's number, by which a renderer is given the picture
+//! (quickdom_gl's qdom_gl_set_texture), or 0 when the document has no such canvas. The same number comes back for
+//! the same element; a canvas made anew is asked for again.
+int qdom_host_canvas(qdom_t *dom, const char *id);
+//! The host's picture changed: what shows it is drawn again at the next frame.
+void qdom_host_canvas_changed(qdom_t *dom, int picture);
+
 //! What the library's work took since the document was made or qdom_reset_stats: frames (qdom_frame), restyles and
 //! the styles they computed, layouts and the boxes they laid out, paints (qdom_paint); each one's time in all and its
 //! slowest, in milliseconds. For a host measuring it.

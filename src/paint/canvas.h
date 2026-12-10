@@ -52,6 +52,9 @@ public:
 	int pixels_w = 0, pixels_h = 0;
 	uint32_t version = 0;
 	bool face_valid = false;
+	//! The host draws it (qdom_host_canvas): the image is the host's own, shown over the whole box, and the 2D
+	//! context's recording is left out.
+	bool host = false;
 	//! The image its pixels are drawn as, and the version the host was last given and in which hand-over.
 	int image_id = 0;
 	uint32_t uploaded = 0;

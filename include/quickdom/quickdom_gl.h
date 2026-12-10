@@ -45,6 +45,12 @@ void qdom_gl_destroy(qdom_gl_t *gl);
 //! pixels to one (the framebuffer width * scale by height * scale), cleared first.
 void qdom_gl_draw(qdom_gl_t *gl, const qdom_commands_t *commands, double width, double height, double scale);
 
+//! The picture of a canvas the host draws (qdom_host_canvas's number): a texture of the host's in the renderer's
+//! context, RGBA, width by height pixels, its first row the picture's top; 0 takes it away. The texture stays the
+//! host's, to draw into and to delete (after it is taken away here, or the renderer is destroyed). The host says when
+//! its pixels changed (qdom_host_canvas_changed). Needs no current context.
+void qdom_gl_set_texture(qdom_gl_t *gl, int picture, unsigned texture, int width, int height);
+
 //! The most rectangles qdom_gl_damage gives.
 #define QDOM_GL_DAMAGE_MAX 8
 

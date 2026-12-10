@@ -67,6 +67,7 @@ struct ImageSlot
 {
 	int nearest = 0, smooth = 0;
 	int width = 0, height = 0;
+	unsigned texture = 0;  //!< the host's own (qdom_gl_set_texture): both images are it
 };
 
 //! Pixels handed over, uploaded at the next draw (the context may not be current when the library paints).
@@ -388,6 +389,11 @@ void take_image(void *ctx, int id, int width, int height, const unsigned char *r
 		p.rgba.clear();
 }
 
+void touch_image(void *ctx, int id)
+{
+	static_cast<qdom_gl *>(ctx)->image_versions[id]++;
+}
+
 void upload_images(qdom_gl *g)
 {
 	for (auto &[id, p] : g->pending)
@@ -398,12 +404,13 @@ void upload_images(qdom_gl *g)
 			if (it != g->images.end())
 			{
 				nvgDeleteImage(g->vg, it->second.nearest);
-				nvgDeleteImage(g->vg, it->second.smooth);
+				if (it->second.smooth != it->second.nearest)
+					nvgDeleteImage(g->vg, it->second.smooth);
 				g->images.erase(it);
 			}
 			continue;
 		}
-		if (it != g->images.end() && it->second.width == p.width && it->second.height == p.height && id >= 0)
+		if (it != g->images.end() && it->second.width == p.width && it->second.height == p.height && id >= 0 && !it->second.texture)
 		{
 			nvgUpdateImage(g->vg, it->second.nearest, p.rgba.data());
 			nvgUpdateImage(g->vg, it->second.smooth, p.rgba.data());
@@ -412,7 +419,8 @@ void upload_images(qdom_gl *g)
 		if (it != g->images.end())
 		{
 			nvgDeleteImage(g->vg, it->second.nearest);
-			nvgDeleteImage(g->vg, it->second.smooth);
+			if (it->second.smooth != it->second.nearest)
+				nvgDeleteImage(g->vg, it->second.smooth);
 		}
 		// a still picture (a negative number) drawn smooth from its mipmaps at any scale
 		ImageSlot s;
@@ -541,10 +549,38 @@ qdom_gl_t *qdom_gl_create(qdom_t *dom)
 	g->show = on("QDOM_SHOW_DAMAGE");
 	g->check = on("QDOM_CHECK_REPAINT");
 	dom->sink = take_image;
+	dom->touch = touch_image;
 	dom->sink_ctx = g;
 	// a new context has none of the pictures handed over before
 	dom->dom->renew_images();
 	return g;
+}
+
+void qdom_gl_set_texture(qdom_gl_t *g, int picture, unsigned texture, int width, int height)
+{
+	if (!g || !picture)
+		return;
+	auto it = g->images.find(picture);
+	if (it != g->images.end() && it->second.texture == texture && it->second.width == width && it->second.height == height)
+		return;
+	if (it != g->images.end())
+	{
+		// (a host's texture is not deleted with its image; a picture of the library's own has two)
+		nvgDeleteImage(g->vg, it->second.nearest);
+		if (it->second.smooth != it->second.nearest)
+			nvgDeleteImage(g->vg, it->second.smooth);
+		g->images.erase(it);
+	}
+	g->pending.erase(picture);
+	g->image_versions[picture]++;
+	if (!texture || width <= 0 || height <= 0)
+		return;
+	ImageSlot s;
+	s.width = width;
+	s.height = height;
+	s.texture = texture;
+	s.nearest = s.smooth = nvglCreateImageFromHandleGL2(g->vg, texture, width, height, NVG_IMAGE_NODELETE);
+	g->images[picture] = s;
 }
 
 void qdom_gl_destroy(qdom_gl_t *g)
@@ -554,12 +590,14 @@ void qdom_gl_destroy(qdom_gl_t *g)
 	if (g->dom && g->dom->sink_ctx == g)
 	{
 		g->dom->sink = nullptr;
+		g->dom->touch = nullptr;
 		g->dom->sink_ctx = nullptr;
 	}
 	for (auto &[id, s] : g->images)
 	{
 		nvgDeleteImage(g->vg, s.nearest);
-		nvgDeleteImage(g->vg, s.smooth);
+		if (s.smooth != s.nearest)
+			nvgDeleteImage(g->vg, s.smooth);
 	}
 	free_framebuffers(g);
 	if (g->check && g->frames_checked)

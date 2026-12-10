@@ -92,6 +92,12 @@ not survive a swap is drawn right all the same.
 
 Pictures for `<img>` come from the host as the file's bytes (`qdom_resource`).
 
+A host that draws part of its window itself with OpenGL puts a canvas there: `qdom_host_canvas` makes the canvas of
+an id show a picture the host keeps, `qdom_gl_set_texture` gives the renderer the texture, and
+`qdom_host_canvas_changed` says when its pixels changed. The page lays the canvas out, clips it and draws over it as
+any other. In quickdom's own window the host draws into its textures from `qdom_window_set_draw`'s callback, where
+the window's context is current.
+
 ## Debugging
 
 - `qdom-run --check-layout` checks each incremental layout and restyle against one made from scratch.

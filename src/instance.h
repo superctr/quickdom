@@ -24,6 +24,8 @@ struct qdom_instance
 	//! The GL backend's taker of images, beside the host's image callback.
 	void (*sink)(void *ctx, int id, int width, int height, const unsigned char *rgba) = nullptr;
 	void *sink_ctx = nullptr;
+	//! And of the word that a picture of the host's own changed.
+	void (*touch)(void *ctx, int id) = nullptr;
 	//! The window showing the document (quickdom_pugl's), told when the document goes first.
 	void (*gone)(void *ctx) = nullptr;
 	void *gone_ctx = nullptr;

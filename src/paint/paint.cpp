@@ -1031,6 +1031,11 @@ private:
 		const double cx = x + n.bl + n.pl, cy = y + n.bt + n.pt;
 		const double cw = n.w - n.bl - n.br - n.pl - n.pr, ch = n.h - n.bt - n.bb - n.pt - n.pb;
 		const double bw = el.number_attribute(n::width, 300), bh = el.number_attribute(n::height, 150);
+		if (cv.host)
+		{
+			m_out.push({ op::IMAGE, double(cv.image_id), cx, cy, cw, ch, n.cs().pixelated ? 0.0 : 1.0 });
+			return;
+		}
 		if (!cv.pixels.empty())
 		{
 			if (!cv.image_id)

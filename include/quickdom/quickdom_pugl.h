@@ -26,6 +26,7 @@
 #include <stdint.h>
 
 #include "quickdom/quickdom.h"
+#include "quickdom/quickdom_gl.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -59,6 +60,11 @@ void qdom_window_destroy(qdom_window_t *w);
 void qdom_window_attach(qdom_window_t *w, qdom_t *dom);
 //! The window shown and raised; false when it could not be made.
 bool qdom_window_show(qdom_window_t *w);
+//! A host that draws with the window's context (the pictures of its own canvases, qdom_host_canvas): \p draw is
+//! called before each frame is drawn, the context current and the window's renderer given, for the host to draw
+//! into framebuffers of its own and to give the renderer its textures (qdom_gl_set_texture). It leaves the context
+//! as it likes: the window binds its framebuffer and sets its viewport again. NULL for none.
+void qdom_window_set_draw(qdom_window_t *w, void (*draw)(void *user, qdom_gl_t *gl), void *user);
 //! The system's events for up to timeout seconds (0: those waiting), handed to the document; then a frame at the
 //! time of the document's last qdom_advance, drawn when something changed (a hidden window's frames run all the
 //! same, undrawn).
