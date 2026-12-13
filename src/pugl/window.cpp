@@ -449,6 +449,9 @@ PuglStatus handle_event(qdom_window_t *w, const PuglEvent &e)
 			&& e.button.time == w->last_button.time && e.button.x == w->last_button.x && e.button.y == w->last_button.y)
 			break;
 		w->last_button = e.button;
+		// inside a host a click does not move the keyboard focus by itself (Windows never does), so the host kept it
+		if (e.type == PUGL_BUTTON_PRESS && !w->own && !puglHasFocus(w->view))
+			puglGrabFocus(w->view);
 		if (dom)
 			qdom_input_pointer(dom, e.type == PUGL_BUTTON_PRESS ? QDOM_POINTER_DOWN : QDOM_POINTER_UP, w->css(e.button.x),
 				w->css(e.button.y), button_of(e.button.button), mods_of(e.button.state));
