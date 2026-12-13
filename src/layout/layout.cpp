@@ -310,6 +310,22 @@ void Layout::run(double vw, double vh)
 		d->fx = d->x + px;
 		d->fy = d->y + py;
 	}
+	// content that got shorter pulls a box's scroll back, or a scrolled list would show nothing past its new end
+	if (!m_shadow)
+	{
+		auto clamp = [](LayoutNode &n, auto &self) -> void {
+			if (n.el)
+			{
+				n.el->scroll_x = std::min(n.el->scroll_x, std::max(0.0, n.sw - n.cw));
+				n.el->scroll_y = std::min(n.el->scroll_y, std::max(0.0, n.sh - n.ch));
+			}
+			for (LayoutNode *k : n.kids)
+				self(*k, self);
+		};
+		clamp(root, clamp);
+		for (LayoutNode *d : m_top)
+			clamp(*d, clamp);
+	}
 }
 
 std::vector<std::string> Layout::compare(const Layout &a, const Layout &b)
