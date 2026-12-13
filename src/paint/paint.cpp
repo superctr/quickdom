@@ -1085,8 +1085,16 @@ private:
 			return;
 		if (p->uploaded != m_dom.image_generation() && m_options.image)
 		{
+			int w = p->width, h = p->height;
+			if (p->rgba.empty() && (!decode_picture(p->bytes.data(), p->bytes.size(), w, h, p->rgba) || w != p->width
+				|| h != p->height))
+			{
+				p->rgba.clear();
+				return;
+			}
 			m_options.image({ p->id, p->width, p->height, p->rgba.data() });
 			p->uploaded = m_dom.image_generation();
+			std::vector<uint8_t>().swap(p->rgba);
 		}
 		const double cx = x + n.bl + n.pl, cy = y + n.bt + n.pt;
 		const double cw = n.w - n.bl - n.br - n.pl - n.pr, ch = n.h - n.bt - n.bb - n.pt - n.pb;

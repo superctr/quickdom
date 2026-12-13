@@ -1337,6 +1337,8 @@ void Dom::picture_bytes(const std::string &src, const void *data, size_t size)
 		return;
 	Picture &p = it->second;
 	p.state = decode_picture(data, size, p.width, p.height, p.rgba) ? Picture::State::Ready : Picture::State::Failed;
+	if (p.state == Picture::State::Ready)
+		p.bytes.assign(static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + size);
 	p.uploaded = 0;
 	m_picture_work = true;
 	relayout_all();

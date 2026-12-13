@@ -42,7 +42,8 @@ typedef struct qdom_options
 	void (*log)(void *user, const char *text);
 	//! A picture of pixels the commands draw by its number, RGBA rows, handed over when it changes (and again after a
 	//! GL backend is made): a canvas's putImageData (a positive number), an <img>'s picture (a negative number: a
-	//! still picture, drawn smooth from mipmaps). NULL when the host draws no pixels, or leaves them to quickdom_gl.
+	//! still picture, drawn smooth from mipmaps). The rows last for the call only. NULL when the host draws no pixels, or
+	//! leaves them to quickdom_gl.
 	void (*image)(void *user, int id, int width, int height, const unsigned char *rgba);
 	//! The bytes of a file the page names (an <img>'s src) are asked for: answer with qdom_resource, now or later.
 	void (*resource)(void *user, const char *src);

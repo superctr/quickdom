@@ -23,7 +23,8 @@ struct Picture
 	State state = State::Wanted;
 	int id = 0;  //!< its image's number: negative, a still picture
 	int width = 0, height = 0;
-	std::vector<uint8_t> rgba;
+	std::vector<uint8_t> bytes;  //!< the file, decoded again for a later hand-over
+	std::vector<uint8_t> rgba;   //!< its pixels until they are handed over
 	uint32_t uploaded = 0;  //!< the hand-over it was last given in (Dom::image_generation)
 
 	bool settled() const { return state == State::Ready || state == State::Failed; }
