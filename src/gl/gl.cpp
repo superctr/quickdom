@@ -25,7 +25,19 @@
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #pragma GCC diagnostic ignored "-Wsign-compare"
 #endif
+namespace
+{
+// set while a frame is drawn over its changed areas alone, whose scissor nanovg would turn off as it flushes
+bool keep_scissor = false;
+void gl_disable(GLenum cap)
+{
+	if (cap != GL_SCISSOR_TEST || !keep_scissor)
+		glDisable(cap);
+}
+} // namespace
+#define glDisable gl_disable
 #include "nanovg_gl.h"
+#undef glDisable
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif
@@ -1454,30 +1466,29 @@ void qdom_gl_draw_retained(qdom_gl_t *g, const qdom_commands_t *commands, double
 	}
 	else if (n > 0)
 	{
-		// what crosses the damage drawn into the scratch, cleared there first, and copied into the frame kept
-		g->keep.assign(g->next.ops.size(), 0);
-		for (size_t k = 0; k < g->next.ops.size(); k++)
-		{
-			const Drawn &d = g->next.ops[k];
-			for (const Rect &r : rects)
-				if (!d.empty() && d.x0 < r.x1 && r.x0 < d.x1 && d.y0 < r.y1 && r.y0 < d.y1)
-				{
-					g->keep[k] = 1;
-					break;
-				}
-		}
+		// each damaged rectangle cleared in the scratch and what crosses it drawn there, clipped to it (a software
+		// renderer's cost is the pixels it fills, and a large box under a small change would otherwise be filled
+		// whole), then copied into the frame kept
 		glBindFramebuffer(GL_FRAMEBUFFER, g->fbo[1]);
 		glViewport(0, 0, fw, fh);
 		glClearColor(0, 0, 0, 1);
 		glClearStencil(0);
+		keep_scissor = true;
 		glEnable(GL_SCISSOR_TEST);
 		for (const Rect &r : rects)
 		{
+			g->keep.assign(g->next.ops.size(), 0);
+			for (size_t k = 0; k < g->next.ops.size(); k++)
+			{
+				const Drawn &d = g->next.ops[k];
+				g->keep[k] = !d.empty() && d.x0 < r.x1 && r.x0 < d.x1 && d.y0 < r.y1 && r.y0 < d.y1;
+			}
 			glScissor(r.x0, fh - r.y1, r.x1 - r.x0, r.y1 - r.y0);
 			glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+			draw_commands(g, commands, texts, width, height, scale, false, &g->keep);
 		}
+		keep_scissor = false;
 		glDisable(GL_SCISSOR_TEST);
-		draw_commands(g, commands, texts, width, height, scale, false, &g->keep);
 		for (const Rect &r : rects)
 			copy_rect(g, g->fbo[1], g->fbo[0], r);
 	}
