@@ -394,7 +394,7 @@ JSValue get_context(Dom &dom, JSContext *ctx, Element *el, const std::string &ty
 		el->canvas = std::make_unique<Canvas>();
 	if (JS_IsUndefined(el->context))
 	{
-		JSValue obj = JS_NewObjectClass(ctx, int(dom.classes().context2d));
+		JSValue obj = JS_NewObjectClass(dom.ctx(), int(dom.classes().context2d));
 		JS_SetOpaque(obj, new Holder { el, JS_DupValue(ctx, el->wrapper()), 0 });
 		el->context = obj;
 	}

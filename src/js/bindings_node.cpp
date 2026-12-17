@@ -122,7 +122,7 @@ JSValue insert_all(Dom &dom, JSContext *ctx, Node *parent, std::vector<JSValue> 
 
 JSValue holder(Dom &dom, JSContext *ctx, JSClassID cls, Node *node, int kind = 0)
 {
-	JSValue obj = JS_NewObjectClass(ctx, int(cls));
+	JSValue obj = JS_NewObjectClass(dom.ctx(), int(cls));
 	JS_SetOpaque(obj, new Holder { node, JS_DupValue(ctx, node->wrapper()), kind });
 	return obj;
 }

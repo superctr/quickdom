@@ -401,7 +401,7 @@ void install_window(Dom &dom)
 	JSValue observer_ctor = constructor(dom, "ResizeObserver", 1, FN {
 		if (!JS_IsFunction(ctx, argv[0]))
 			return JS_ThrowTypeError(ctx, "ResizeObserver: the argument is not a function");
-		JSValue obj = JS_NewObjectClass(ctx, int(dom.classes().observer));
+		JSValue obj = JS_NewObjectClass(dom.ctx(), int(dom.classes().observer));
 		auto *o = new ResizeObserver();
 		o->dom = &dom;
 		o->self = obj;
