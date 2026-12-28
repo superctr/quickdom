@@ -7,16 +7,20 @@
 #include "quickdom/quickdom_gl.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
 #include "gl/api.h"
+#include "gl/resample.h"
 #include "nanovg.h"
 #define NANOVG_GL2_IMPLEMENTATION
 #if defined(__GNUC__)
@@ -54,6 +58,10 @@ constexpr int ATLAS = 2048;           // the glyphs' texture, square
 constexpr int COLOR_ATLAS = 1024;     // the colour glyphs' texture, square
 constexpr size_t GLYPHS = 6000;       // glyphs kept before an atlas starts again
 constexpr int MAX_DEPTH = 64;
+constexpr float LOD_BIAS = -0.5f;     // a still picture's sampling moved towards its sharper size
+constexpr double SETTLE = 120;        // ms a still picture is drawn at one smaller size before its copy at it is made
+constexpr size_t COPIES = 2;          // copies kept a picture
+constexpr int MADE = 8;               // copies made a picture at most: one drawn at many sizes keeps its mipmaps
 
 //! A glyph in the atlas.
 struct GlyphSlot
@@ -74,12 +82,43 @@ struct Atlas
 	std::unordered_map<uint64_t, GlyphSlot> glyphs;
 };
 
-//! A picture of pixels: drawn to the nearest pixel, and smooth (from mipmaps for a still picture).
+//! A still picture made smaller to the device pixels it is drawn on, drawn there pixel for pixel.
+struct Copy
+{
+	int image = 0;
+	int width = 0, height = 0;
+	uint64_t used = 0;     //!< the frame it was last drawn in
+};
+
+//! A picture of pixels: drawn to the nearest pixel, and smooth (from mipmaps for a still picture, and from a copy at
+//! the size it is drawn once that has held).
 struct ImageSlot
 {
 	int nearest = 0, smooth = 0;
 	int width = 0, height = 0;
 	unsigned texture = 0;  //!< the host's own (qdom_gl_set_texture): both images are it
+	std::vector<Copy> copies;
+	int made = 0;          //!< copies made of it
+};
+
+//! A size a still picture was drawn at without a copy, and since when.
+struct Want
+{
+	int width = 0, height = 0;
+	double since = 0;
+	bool ready = false;    //!< held long enough: its picture counted changed, the copy begun at the next draw
+};
+
+//! A copy being made on a thread of its own, from the picture's pixels as they were.
+struct Job
+{
+	int id = 0;
+	uint32_t version = 0;     //!< the picture's count when it was announced
+	int width = 0, height = 0;
+	std::vector<uint8_t> rgba;
+	std::atomic<bool> done { false };
+	bool announced = false;   //!< done, and its picture counted changed: taken in at the next draw
+	std::thread thread;
 };
 
 //! Pixels handed over, uploaded at the next draw (the context may not be current when the library paints).
@@ -159,6 +198,9 @@ struct qdom_gl
 	uint32_t bounds_fonts = 0;       //!< the fonts' generation and the scale they were measured at
 	double bounds_scale = 0;
 	std::unordered_map<int, uint32_t> image_versions;   //!< each picture's pixels counted as they are handed over
+	std::unordered_map<int, Want> wants;                //!< still pictures drawn smaller without their copy
+	std::unique_ptr<Job> job;
+	uint64_t frames = 0;
 	std::vector<uint8_t> keep;       //!< per command that draws: drawn this time
 	uint64_t frames_checked = 0, frames_differ = 0;
 };
@@ -406,18 +448,56 @@ void touch_image(void *ctx, int id)
 	static_cast<qdom_gl *>(ctx)->image_versions[id]++;
 }
 
+//! A picture's images and its copies deleted (a host's texture stays the host's).
+void drop(qdom_gl *g, ImageSlot &s)
+{
+	nvgDeleteImage(g->vg, s.nearest);
+	if (s.smooth != s.nearest)
+		nvgDeleteImage(g->vg, s.smooth);
+	for (const Copy &c : s.copies)
+		nvgDeleteImage(g->vg, c.image);
+	s.copies.clear();
+}
+
+//! A still picture's image given its smaller sizes, each made from the one before with the Lanczos filter, and its
+//! sampling between them moved towards the sharper.
+void give_mipmaps(qdom_gl *g, int image, int width, int height, const uint8_t *rgba)
+{
+	GLint bound = 0;
+	glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+	glBindTexture(GL_TEXTURE_2D, nvglImageHandleGL2(g->vg, image));
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	std::vector<uint8_t> level;
+	const uint8_t *from = rgba;
+	int w = width, h = height, n = 0;
+	while (w > 1 || h > 1)
+	{
+		const int nw = std::max(1, w / 2), nh = std::max(1, h / 2);
+		std::vector<uint8_t> next = qdom::resample(from, w, h, nw, nh);
+		level.swap(next);
+		from = level.data();
+		w = nw;
+		h = nh;
+		glTexImage2D(GL_TEXTURE_2D, ++n, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, from);
+	}
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, n);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+	glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, LOD_BIAS);
+	glBindTexture(GL_TEXTURE_2D, GLuint(bound));
+}
+
 void upload_images(qdom_gl *g)
 {
 	for (auto &[id, p] : g->pending)
 	{
 		auto it = g->images.find(id);
+		g->wants.erase(id);
 		if (p.rgba.empty())
 		{
 			if (it != g->images.end())
 			{
-				nvgDeleteImage(g->vg, it->second.nearest);
-				if (it->second.smooth != it->second.nearest)
-					nvgDeleteImage(g->vg, it->second.smooth);
+				drop(g, it->second);
 				g->images.erase(it);
 			}
 			continue;
@@ -429,20 +509,124 @@ void upload_images(qdom_gl *g)
 			continue;
 		}
 		if (it != g->images.end())
-		{
-			nvgDeleteImage(g->vg, it->second.nearest);
-			if (it->second.smooth != it->second.nearest)
-				nvgDeleteImage(g->vg, it->second.smooth);
-		}
-		// a still picture (a negative number) drawn smooth from its mipmaps at any scale
+			drop(g, it->second);
+		// a still picture (a negative number) drawn smooth from its smaller sizes at any scale
 		ImageSlot s;
 		s.width = p.width;
 		s.height = p.height;
 		s.nearest = nvgCreateImageRGBA(g->vg, p.width, p.height, NVG_IMAGE_NEAREST, p.rgba.data());
-		s.smooth = nvgCreateImageRGBA(g->vg, p.width, p.height, id < 0 ? NVG_IMAGE_GENERATE_MIPMAPS : 0, p.rgba.data());
+		s.smooth = nvgCreateImageRGBA(g->vg, p.width, p.height, 0, p.rgba.data());
+		if (id < 0 && s.smooth)
+			give_mipmaps(g, s.smooth, p.width, p.height, p.rgba.data());
 		g->images[id] = s;
 	}
 	g->pending.clear();
+}
+
+//! The thread making a copy waited for.
+void finish_job(qdom_gl *g)
+{
+	if (g->job && g->job->thread.joinable())
+		g->job->thread.join();
+	g->job.reset();
+}
+
+//! Copies tended without the context: one made since, or a size held long enough to begin one, has its picture
+//! counted changed (drawn again, where retained drawing keeps the frame, and so with the context, by make_copies);
+//! frames asked for while one is waited for. True when a picture was counted changed.
+bool tend_copies(qdom_gl *g)
+{
+	bool changed = false;
+	if (g->job)
+	{
+		Job &j = *g->job;
+		if (!j.announced && j.done.load(std::memory_order_acquire))
+		{
+			j.announced = true;
+			j.version = ++g->image_versions[j.id];
+			changed = true;
+		}
+	}
+	else
+	{
+		const double now = g->dom->dom->now();
+		for (auto &[id, w] : g->wants)
+			if (!w.ready && now - w.since >= SETTLE)
+			{
+				w.ready = true;
+				g->image_versions[id]++;
+				changed = true;
+				break;
+			}
+	}
+	if (g->job || !g->wants.empty())
+		g->dom->dom->invalidate_paint();
+	return changed;
+}
+
+//! Copies made with the context: one finished taken in, or the next begun on a thread of its own from the picture's
+//! pixels read back.
+void make_copies(qdom_gl *g)
+{
+	if (g->job && g->job->announced)
+	{
+		Job &j = *g->job;
+		j.thread.join();
+		auto it = g->images.find(j.id);
+		const auto v = g->image_versions.find(j.id);
+		if (it != g->images.end() && v != g->image_versions.end() && v->second == j.version)
+		{
+			ImageSlot &s = it->second;
+			const int image = nvgCreateImageRGBA(g->vg, j.width, j.height, NVG_IMAGE_NEAREST, j.rgba.data());
+			if (image)
+			{
+				if (s.copies.size() >= COPIES)
+				{
+					auto oldest = std::min_element(s.copies.begin(), s.copies.end(),
+						[](const Copy &a, const Copy &b) { return a.used < b.used; });
+					nvgDeleteImage(g->vg, oldest->image);
+					s.copies.erase(oldest);
+				}
+				s.copies.push_back({ image, j.width, j.height, g->frames });
+				s.made++;
+			}
+		}
+		g->job.reset();
+	}
+	if (g->job)
+		return;
+	for (auto w = g->wants.begin(); w != g->wants.end(); ++w)
+	{
+		if (!w->second.ready)
+			continue;
+		auto it = g->images.find(w->first);
+		if (it == g->images.end() || it->second.texture)
+		{
+			g->wants.erase(w);
+			return;
+		}
+		const ImageSlot &s = it->second;
+		auto job = std::make_unique<Job>();
+		job->id = w->first;
+		job->width = w->second.width;
+		job->height = w->second.height;
+		std::vector<uint8_t> pixels(size_t(s.width) * size_t(s.height) * 4);
+		GLint bound = 0;
+		glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+		glBindTexture(GL_TEXTURE_2D, nvglImageHandleGL2(g->vg, s.nearest));
+		glPixelStorei(GL_PACK_ALIGNMENT, 1);
+		glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+		glPixelStorei(GL_PACK_ALIGNMENT, 4);
+		glBindTexture(GL_TEXTURE_2D, GLuint(bound));
+		Job *jp = job.get();
+		job->thread = std::thread([jp, pixels = std::move(pixels), sw = s.width, sh = s.height] {
+			jp->rgba = qdom::resample(pixels.data(), sw, sh, jp->width, jp->height);
+			jp->done.store(true, std::memory_order_release);
+		});
+		g->job = std::move(job);
+		g->wants.erase(w);
+		return;
+	}
 }
 
 // ---------------------------------------------------------------- a frame
@@ -578,9 +762,7 @@ void qdom_gl_set_texture(qdom_gl_t *g, int picture, unsigned texture, int width,
 	if (it != g->images.end())
 	{
 		// (a host's texture is not deleted with its image; a picture of the library's own has two)
-		nvgDeleteImage(g->vg, it->second.nearest);
-		if (it->second.smooth != it->second.nearest)
-			nvgDeleteImage(g->vg, it->second.smooth);
+		drop(g, it->second);
 		g->images.erase(it);
 	}
 	g->pending.erase(picture);
@@ -605,12 +787,9 @@ void qdom_gl_destroy(qdom_gl_t *g)
 		g->dom->touch = nullptr;
 		g->dom->sink_ctx = nullptr;
 	}
+	finish_job(g);
 	for (auto &[id, s] : g->images)
-	{
-		nvgDeleteImage(g->vg, s.nearest);
-		if (s.smooth != s.nearest)
-			nvgDeleteImage(g->vg, s.smooth);
-	}
+		drop(g, s);
 	free_framebuffers(g);
 	if (g->check && g->frames_checked)
 	{
@@ -655,6 +834,7 @@ void draw_commands(qdom_gl *g, const qdom_commands_t *commands, const std::vecto
 	NVGcontext *vg = g->vg;
 	nvgBeginFrame(vg, float(width), float(height), float(scale));
 	g->stack.assign(1, State());
+	g->frames++;
 	const float *c = commands->data;
 	const size_t count = commands->count;
 	size_t i = 0, k = 0;
@@ -800,13 +980,49 @@ void draw_commands(qdom_gl *g, const qdom_commands_t *commands, const std::vecto
 		{
 			if (!need(6))
 				goto done;
-			auto it = g->images.find(int(c[i]));
+			const int id = int(c[i]);
+			auto it = g->images.find(id);
 			if (it != g->images.end())
 			{
-				const int im = c[i + 5] != 0 ? it->second.smooth : it->second.nearest;
-				NVGpaint p = nvgImagePattern(vg, c[i + 1], c[i + 2], c[i + 3], c[i + 4], 0, im, 1);
+				ImageSlot &sl = it->second;
+				const bool smooth = c[i + 5] != 0;
+				int im = smooth ? sl.smooth : sl.nearest;
+				float x = c[i + 1], y = c[i + 2], w = c[i + 3], h = c[i + 4];
+				// a still picture drawn smaller, without a turn: from its copy at the device pixels it covers once
+				// there is one, else asked for
+				const State &st = g->stack.back();
+				if (smooth && id < 0 && !sl.texture && st.m[1] == 0 && st.m[2] == 0 && st.m[0] > 0 && st.m[3] > 0)
+				{
+					const float sc = g->scale;
+					// (its size from its own, not from its rounded edges: the same wherever it is drawn)
+					const int dw = int(std::lrint(st.m[0] * w * sc)), dh = int(std::lrint(st.m[3] * h * sc));
+					const float x0 = std::round((st.m[0] * x + st.m[4]) * sc), x1 = x0 + float(dw);
+					const float y0 = std::round((st.m[3] * y + st.m[5]) * sc), y1 = y0 + float(dh);
+					if (dw > 0 && dh > 0 && dw <= sl.width && dh <= sl.height && (dw < sl.width || dh < sl.height))
+					{
+						auto cp = std::find_if(sl.copies.begin(), sl.copies.end(),
+							[&](const Copy &k) { return k.width == dw && k.height == dh; });
+						if (cp != sl.copies.end())
+						{
+							cp->used = g->frames;
+							im = cp->image;
+							g->wants.erase(id);
+							x = (x0 / sc - st.m[4]) / st.m[0];
+							w = (x1 - x0) / sc / st.m[0];
+							y = (y0 / sc - st.m[5]) / st.m[3];
+							h = (y1 - y0) / sc / st.m[3];
+						}
+						else if (sl.made < MADE)
+						{
+							Want &wt = g->wants[id];
+							if (wt.width != dw || wt.height != dh)
+								wt = { dw, dh, g->dom->dom->now(), false };
+						}
+					}
+				}
+				NVGpaint p = nvgImagePattern(vg, x, y, w, h, 0, im, 1);
 				nvgBeginPath(vg);
-				nvgRect(vg, c[i + 1], c[i + 2], c[i + 3], c[i + 4]);
+				nvgRect(vg, x, y, w, h);
 				nvgFillPaint(vg, p);
 				nvgFill(vg);
 			}
@@ -890,6 +1106,8 @@ void qdom_gl_draw(qdom_gl_t *g, const qdom_commands_t *commands, double width, d
 	if (!g || !commands)
 		return;
 	upload_images(g);
+	tend_copies(g);
+	make_copies(g);
 	draw_commands(g, commands, texts_of(commands), width, height, scale, true, nullptr);
 }
 
@@ -1414,6 +1632,8 @@ int qdom_gl_damage(qdom_gl_t *g, const qdom_commands_t *commands, double width, 
 {
 	if (!g || !commands || g->retained != 1)
 		return -1;
+	if (tend_copies(g))
+		g->next.valid = false;
 	if (!same_frame(g->next, g->dom, commands, width, height, scale))
 		read_frame(g, commands, width, height, scale, g->next);
 	std::vector<Rect> found;
@@ -1453,6 +1673,9 @@ void qdom_gl_draw_retained(qdom_gl_t *g, const qdom_commands_t *commands, double
 		return;
 	}
 	upload_images(g);
+	if (tend_copies(g))
+		g->next.valid = false;
+	make_copies(g);
 	const std::vector<std::string_view> texts = texts_of(commands);
 	if (!same_frame(g->next, g->dom, commands, width, height, scale))
 		read_frame(g, commands, width, height, scale, g->next);
