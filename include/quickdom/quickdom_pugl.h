@@ -58,11 +58,12 @@ void qdom_window_destroy(qdom_window_t *w);
 //! it is drawn by a renderer made for it in the window's context (the one before freed). A document is shown by
 //! one window at a time.
 void qdom_window_attach(qdom_window_t *w, qdom_t *dom);
-//! Show the window and raise it if standalone. Returns false on failure.
+//! The window shown, and raised when it is one of its own (one in a host's is shown passive); false when it could
+//! not be made.
 bool qdom_window_show(qdom_window_t *w);
-//! Hide a realized window. It can be shown again.
+//! The window hidden, when it has been shown; qdom_window_show shows it again.
 void qdom_window_hide(qdom_window_t *w);
-//! Whether the native view is shown.
+//! Whether the view is shown (on Windows, with every window it sits in).
 bool qdom_window_visible(const qdom_window_t *w);
 //! A host that draws with the window's context (the pictures of its own canvases, qdom_host_canvas): \p draw is
 //! called before each frame is drawn, the context current and the window's renderer given, for the host to draw
@@ -70,8 +71,8 @@ bool qdom_window_visible(const qdom_window_t *w);
 //! as it likes: the window binds its framebuffer and sets its viewport again. NULL for none.
 void qdom_window_set_draw(qdom_window_t *w, void (*draw)(void *user, qdom_gl_t *gl), void *user);
 //! The system's events for up to timeout seconds (0: those waiting), handed to the document; then a frame at the
-//! time of the document's last qdom_advance, drawn when something changed (a hidden window's frames run all the
-//! same, undrawn, for standalone windows).
+//! time of the document's last qdom_advance, drawn when something changed. A hidden window of its own runs its
+//! document's frames all the same, undrawn; one in a host's runs none until it is shown again.
 void qdom_window_update(qdom_window_t *w, double timeout);
 //! Whether the user closed it.
 bool qdom_window_closed(const qdom_window_t *w);
@@ -97,9 +98,9 @@ void qdom_window_set_pixel_limits(qdom_window_t *w, int min_width, int min_heigh
 void qdom_window_set_title(qdom_window_t *w, const char *title);
 //! The native view (an X11 window id): a parent for the host's own dialogs.
 uintptr_t qdom_window_native(const qdom_window_t *w);
-//! Override the scale of a hosted window, in device pixels per CSS pixel. Zero uses the platform scale.
+//! The scale a host gives, in device pixels per CSS pixel, over the system's; zero: the system's again.
 void qdom_window_set_scale(qdom_window_t *w, double scale);
-//! The effective device pixels per CSS pixel.
+//! The device pixels per CSS pixel: the host's scale where it gave one, else the system's.
 double qdom_window_scale(const qdom_window_t *w);
 //! The keyboard focus to the window's own view (from a child's).
 void qdom_window_focus(qdom_window_t *w);

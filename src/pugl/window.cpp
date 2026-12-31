@@ -131,7 +131,8 @@ void flush_key(qdom_window_t *w, const char *text)
 	qdom_input_key(w->dom, true, name.c_str(), qdom::pugl::key_code(w->keycode, w->key), w->key_repeat, w->key_mods);
 }
 
-// Windows can expose the child before the next update or configure dispatch.
+// the view's size and scale read again, true when they changed: Windows can draw a view in a host's before a
+// configure or update comes
 bool sync_native_view(qdom_window_t *w)
 {
 	const auto width = w->width, height = w->height;
@@ -724,7 +725,7 @@ void qdom_window_update(qdom_window_t *w, double timeout)
 		if (w->dom)
 			qdom_input_drag(w->dom, QDOM_DRAG_LEAVE, 0, 0, nullptr, 0);
 	}
-	// A standalone window keeps running its document while hidden.
+	// PUGL updates a view only while it is shown: a hidden window of its own has its document's frames all the same
 	if (w->own && !puglGetVisible(w->view))
 		frame(w);
 }
@@ -793,7 +794,7 @@ void qdom_window_set_pixels(qdom_window_t *w, int width, int height)
 		if (width == int(w->width) && height == int(w->height))
 			return;
 		const auto status = puglSetSizeHint(w->view, PUGL_CURRENT_SIZE, PuglSpan(width), PuglSpan(height));
-		// Present an embedded resize before returning to the host's native resize loop.
+		// a view in a host's drawn at its new size before the host's resize loop goes on
 		if (status == PUGL_SUCCESS && !w->own && qdom_window_visible(w))
 			RedrawWindow(reinterpret_cast<HWND>(puglGetNativeView(w->view)), nullptr, nullptr,
 			             RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
