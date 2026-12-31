@@ -1217,12 +1217,17 @@ std::string Dom::boxes_json()
 void Dom::set_viewport(double width, double height, double scale)
 {
 	const bool resized = width != m_width || height != m_height;
+	const bool scale_changed = scale != m_scale;
 	m_width = width;
 	m_height = height;
 	m_scale = scale;
 	styles.set_viewport(width, height);
 	if (!resized)
+	{
+		if (scale_changed)
+			fire(nullptr, "resize", false);
 		return;
+	}
 	if (m_doc && m_doc->m_html)
 		m_doc->m_html->style_dirty = m_doc->m_html->style_subtree = true;
 	m_style_dirty = true;

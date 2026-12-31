@@ -15,6 +15,9 @@
 #include "gl/api.h"
 
 #include <pugl/gl.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "instance.h"
 #include "pugl/keys.h"
@@ -59,7 +62,7 @@ struct qdom_window
 	bool realized = false, closed = false, asked = false;
 	// the host decides on closing: a close only asks
 	bool hold_close = false, close_asked = false;
-	double scale = 1;
+	double scale = 1, host_scale = 0;
 	uint32_t width = 0, height = 0;  // the view's pixels
 	// the viewport last given to the document; negative: to be given again
 	double vp_width = -1, vp_height = -1, vp_scale = -1;
@@ -126,6 +129,38 @@ void flush_key(qdom_window_t *w, const char *text)
 		if (h.keycode == w->keycode)
 			h.name = name;
 	qdom_input_key(w->dom, true, name.c_str(), qdom::pugl::key_code(w->keycode, w->key), w->key_repeat, w->key_mods);
+}
+
+// Windows can expose the child before the next update or configure dispatch.
+bool sync_native_view(qdom_window_t *w)
+{
+	const auto width = w->width, height = w->height;
+	const double scale = w->scale;
+	double platform_scale = puglGetScaleFactor(w->view);
+#ifdef _WIN32
+	const auto hwnd = w->realized ? reinterpret_cast<HWND>(puglGetNativeView(w->view)) : nullptr;
+	using GetDpi = UINT (WINAPI *)(HWND);
+	static const GetDpi dpi_for_window = [] {
+		const FARPROC proc = GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow");
+		GetDpi dpi = nullptr;
+		static_assert(sizeof(dpi) == sizeof(proc));
+		std::memcpy(&dpi, &proc, sizeof(dpi));
+		return dpi;
+	}();
+	RECT client;
+	if (hwnd && GetClientRect(hwnd, &client) && client.right > 0 && client.bottom > 0)
+	{
+		w->width = client.right;
+		w->height = client.bottom;
+	}
+	if (hwnd && dpi_for_window)
+		if (const UINT dpi = dpi_for_window(hwnd))
+			platform_scale = dpi / 96.0;
+#endif
+	w->scale = w->host_scale > 0 ? w->host_scale : platform_scale;
+	if (!(w->scale > 0))
+		w->scale = 1;
+	return width != w->width || height != w->height || scale != w->scale;
 }
 
 void give_viewport(qdom_window_t *w)
@@ -217,6 +252,8 @@ void host_draw(qdom_window_t *w)
 
 void expose(qdom_window_t *w)
 {
+	sync_native_view(w);
+	give_viewport(w);
 	if (!w->dom)
 	{
 		glViewport(0, 0, GLsizei(w->width), GLsizei(w->height));
@@ -343,10 +380,12 @@ void received(qdom_window_t *w, const PuglDataEvent &data)
 // a frame at the time of the document's last qdom_advance, the view obscured when it needs drawing
 void frame(qdom_window_t *w)
 {
-	if (!w->dom)
+	if (!w->dom || (!w->own && !qdom_window_visible(w)))
 		return;
 	flush_move(w);
 	flush_key(w, nullptr);
+	if (sync_native_view(w))
+		puglObscureView(w->view);
 	give_viewport(w);
 	const double now = w->dom->dom->now();
 	if (qdom_frame(w->dom, now) || qdom_needs_paint(w->dom))
@@ -419,7 +458,7 @@ PuglStatus handle_event(qdom_window_t *w, const PuglEvent &e)
 	{
 	case PUGL_REALIZE:
 		w->realized = true;
-		w->scale = puglGetScaleFactor(w->view);
+		sync_native_view(w);
 		break;
 	case PUGL_UNREALIZE:
 		// the context is current
@@ -428,10 +467,16 @@ PuglStatus handle_event(qdom_window_t *w, const PuglEvent &e)
 		w->realized = false;
 		break;
 	case PUGL_CONFIGURE:
+	{
+		const auto width = w->width, height = w->height;
+		const double scale = w->scale;
 		w->width = e.configure.width;
 		w->height = e.configure.height;
-		w->scale = puglGetScaleFactor(w->view);
+		sync_native_view(w);
+		if (width != w->width || height != w->height || scale != w->scale)
+			puglObscureView(w->view);
 		break;
+	}
 	case PUGL_UPDATE:
 		frame(w);
 		break;
@@ -579,9 +624,7 @@ qdom_window_t *qdom_window_create(const qdom_window_options_t *options, char *er
 	puglSetViewString(w->view, PUGL_WINDOW_TITLE, w->shown_title.c_str());
 	const char *show = getenv("QDOM_SHOW_DAMAGE");
 	w->show_damage = show && *show && strcmp(show, "0");
-	w->scale = puglGetScaleFactor(w->view);
-	if (!(w->scale > 0))
-		w->scale = 1;
+	sync_native_view(w);
 	const int width = o.width > 0 ? o.width : DEFAULT_WIDTH, height = o.height > 0 ? o.height : DEFAULT_HEIGHT;
 	w->width = uint32_t(std::lrint(width * w->scale));
 	w->height = uint32_t(std::lrint(height * w->scale));
@@ -645,7 +688,24 @@ bool qdom_window_show(qdom_window_t *w)
 {
 	if (!w->realized && puglRealize(w->view) != PUGL_SUCCESS)
 		return false;
-	return puglShow(w->view, PUGL_SHOW_RAISE) == PUGL_SUCCESS;
+	return puglShow(w->view, w->own ? PUGL_SHOW_RAISE : PUGL_SHOW_PASSIVE) == PUGL_SUCCESS;
+}
+
+void qdom_window_hide(qdom_window_t *w)
+{
+	if (w->realized)
+		puglHide(w->view);
+}
+
+bool qdom_window_visible(const qdom_window_t *w)
+{
+	if (!w->realized)
+		return false;
+#ifdef _WIN32
+	return IsWindowVisible(reinterpret_cast<HWND>(puglGetNativeView(w->view)));
+#else
+	return puglGetVisible(w->view);
+#endif
 }
 
 void qdom_window_set_draw(qdom_window_t *w, void (*draw)(void *user, qdom_gl_t *gl), void *user)
@@ -664,8 +724,8 @@ void qdom_window_update(qdom_window_t *w, double timeout)
 		if (w->dom)
 			qdom_input_drag(w->dom, QDOM_DRAG_LEAVE, 0, 0, nullptr, 0);
 	}
-	// PUGL updates a view only while it is shown: a hidden one's document has its frames all the same
-	if (!puglGetVisible(w->view))
+	// A standalone window keeps running its document while hidden.
+	if (w->own && !puglGetVisible(w->view))
 		frame(w);
 }
 
@@ -727,7 +787,20 @@ void qdom_window_set_pixels(qdom_window_t *w, int width, int height)
 	if (width <= 0 || height <= 0)
 		return;
 	if (w->realized && puglGetNativeView(w->view))
+	{
+#ifdef _WIN32
+		sync_native_view(w);
+		if (width == int(w->width) && height == int(w->height))
+			return;
+		const auto status = puglSetSizeHint(w->view, PUGL_CURRENT_SIZE, PuglSpan(width), PuglSpan(height));
+		// Present an embedded resize before returning to the host's native resize loop.
+		if (status == PUGL_SUCCESS && !w->own && qdom_window_visible(w))
+			RedrawWindow(reinterpret_cast<HWND>(puglGetNativeView(w->view)), nullptr, nullptr,
+			             RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
+#else
 		puglSetSizeHint(w->view, PUGL_CURRENT_SIZE, PuglSpan(width), PuglSpan(height));
+#endif
+	}
 	else
 	{
 		puglSetSizeHint(w->view, PUGL_DEFAULT_SIZE, PuglSpan(width), PuglSpan(height));
@@ -822,6 +895,16 @@ bool qdom_window_child_focused(const qdom_window_t *w)
 uintptr_t qdom_window_native(const qdom_window_t *w)
 {
 	return uintptr_t(puglGetNativeView(w->view));
+}
+
+void qdom_window_set_scale(qdom_window_t *w, double scale)
+{
+	scale = std::isfinite(scale) && scale > 0 ? scale : 0;
+	if (scale == w->host_scale)
+		return;
+	w->host_scale = scale;
+	if (sync_native_view(w) && w->realized)
+		puglObscureView(w->view);
 }
 
 double qdom_window_scale(const qdom_window_t *w)
