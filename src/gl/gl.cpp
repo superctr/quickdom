@@ -777,7 +777,17 @@ void qdom_gl_set_texture(qdom_gl_t *g, int picture, unsigned texture, int width,
 	g->images[picture] = s;
 }
 
-void qdom_gl_destroy(qdom_gl_t *g)
+namespace
+{
+
+int texture_left(void *, int)
+{
+	return 1;
+}
+
+//! The renderer freed; with its context current its GL objects too, else they are left to the context's deletion and
+//! nanovg's renderer with them.
+void release(qdom_gl *g, bool context)
 {
 	if (!g)
 		return;
@@ -788,9 +798,12 @@ void qdom_gl_destroy(qdom_gl_t *g)
 		g->dom->sink_ctx = nullptr;
 	}
 	finish_job(g);
-	for (auto &[id, s] : g->images)
-		drop(g, s);
-	free_framebuffers(g);
+	if (context)
+	{
+		for (auto &[id, s] : g->images)
+			drop(g, s);
+		free_framebuffers(g);
+	}
 	if (g->check && g->frames_checked)
 	{
 		char line[160];
@@ -798,8 +811,26 @@ void qdom_gl_destroy(qdom_gl_t *g)
 			static_cast<unsigned long long>(g->frames_checked), static_cast<unsigned long long>(g->frames_differ));
 		g->dom->dom->log(line);
 	}
+	if (!context)
+	{
+		NVGparams *params = nvgInternalParams(g->vg);
+		params->renderDeleteTexture = texture_left;
+		params->renderDelete = nullptr;
+	}
 	nvgDeleteGL2(g->vg);
 	delete g;
+}
+
+} // namespace
+
+void qdom_gl_destroy(qdom_gl_t *g)
+{
+	release(g, true);
+}
+
+void qdom_gl_abandon(qdom_gl_t *g)
+{
+	release(g, false);
 }
 
 namespace

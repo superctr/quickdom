@@ -17,6 +17,7 @@
 #include <pugl/gl.h>
 #ifdef _WIN32
 #include <windows.h>
+#include <commctrl.h>
 #endif
 
 #include "instance.h"
@@ -60,6 +61,8 @@ struct qdom_window
 	void *draw_user = nullptr;
 	bool own = true;              // a window of its own, not in a host's
 	bool realized = false, closed = false, asked = false;
+	// the view's window destroyed by the system with its parent, the host's, before the window was let go
+	bool native_gone = false;
 	// the host decides on closing: a close only asks
 	bool hold_close = false, close_asked = false;
 	double scale = 1, host_scale = 0;
@@ -195,16 +198,56 @@ void follow(qdom_window_t *w)
 	}
 }
 
-// the renderer freed in the window's context, which it draws in
+// whether the view's context is current after PUGL entered it, which PUGL does not say
+bool context_current(const qdom_window_t *w)
+{
+#ifdef _WIN32
+	return !w->native_gone && wglGetCurrentContext() != nullptr;
+#else
+	return !w->native_gone && puglGetNativeView(w->view);
+#endif
+}
+
+// the renderer freed in the window's context, which it draws in; without calls to GL where the context cannot be made
+// current
 void drop_renderer(qdom_window_t *w)
 {
 	if (!w->gl)
 		return;
-	const bool entered = w->realized && puglEnterContext(w->view) == PUGL_SUCCESS;
-	qdom_gl_destroy(w->gl);
+	const bool entered = w->realized && !w->native_gone && puglEnterContext(w->view) == PUGL_SUCCESS;
+	if (entered && context_current(w))
+		qdom_gl_destroy(w->gl);
+	else
+		qdom_gl_abandon(w->gl);
 	w->gl = nullptr;
 	if (entered)
 		puglLeaveContext(w->view);
+}
+
+#ifdef _WIN32
+// a host that destroys its window before it lets this one go takes this one with it: the renderer freed while the
+// window is still there to make its context current
+LRESULT CALLBACK view_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR data)
+{
+	if (message == WM_DESTROY)
+	{
+		auto *w = reinterpret_cast<qdom_window_t *>(data);
+		drop_renderer(w);
+		w->native_gone = true;
+		RemoveWindowSubclass(hwnd, view_proc, id);
+	}
+	return DefSubclassProc(hwnd, message, wparam, lparam);
+}
+#endif
+
+// the view's window watched for its destruction by the system
+void watch_native_view(qdom_window_t *w)
+{
+	w->native_gone = false;
+#ifdef _WIN32
+	if (const auto hwnd = reinterpret_cast<HWND>(puglGetNativeView(w->view)))
+		SetWindowSubclass(hwnd, view_proc, 1, reinterpret_cast<DWORD_PTR>(w));
+#endif
 }
 
 // the clipboard: the system's, through PUGL
@@ -459,11 +502,15 @@ PuglStatus handle_event(qdom_window_t *w, const PuglEvent &e)
 	{
 	case PUGL_REALIZE:
 		w->realized = true;
+		watch_native_view(w);
 		sync_native_view(w);
 		break;
 	case PUGL_UNREALIZE:
-		// the context is current
-		qdom_gl_destroy(w->gl);
+		// the context entered, current unless the view's window is gone
+		if (context_current(w))
+			qdom_gl_destroy(w->gl);
+		else
+			qdom_gl_abandon(w->gl);
 		w->gl = nullptr;
 		w->realized = false;
 		break;
@@ -930,7 +977,7 @@ bool qdom_window_snapshot(qdom_window_t *w, unsigned char *rgba, int width, int 
 	qdom_frame(dom, now);
 	for (int k = 0; k < 8 && qdom_frame_requested(dom); k++)
 		qdom_frame(dom, now);
-	if (puglEnterContext(w->view) != PUGL_SUCCESS)
+	if (w->native_gone || puglEnterContext(w->view) != PUGL_SUCCESS)
 		return false;
 	if (!qdom_gl_load())
 	{

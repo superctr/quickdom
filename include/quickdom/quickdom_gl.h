@@ -41,6 +41,9 @@ typedef struct qdom_gl qdom_gl_t;
 qdom_gl_t *qdom_gl_create(qdom_t *dom);
 //! Its textures and buffers freed: the same context current.
 void qdom_gl_destroy(qdom_gl_t *gl);
+//! Freed without a call to GL, for a context that is gone or cannot be made current: its textures and buffers are left
+//! to the context's own deletion.
+void qdom_gl_abandon(qdom_gl_t *gl);
 //! A frame's commands drawn into the current framebuffer: the viewport width by height CSS pixels, scale device
 //! pixels to one (the framebuffer width * scale by height * scale), cleared first.
 void qdom_gl_draw(qdom_gl_t *gl, const qdom_commands_t *commands, double width, double height, double scale);
